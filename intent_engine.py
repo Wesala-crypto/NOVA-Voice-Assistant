@@ -50,6 +50,7 @@ example_embeddings = model.encode(
 )
 
 
+
 def recognize_intent(command):
 
     command_embedding = model.encode(
@@ -66,6 +67,6 @@ def recognize_intent(command):
     confidence = scores[best_match].item()
 
     if confidence < 0.45:
-        return "UNKNOWN", confidence
+        return "unknown"
 
-    return example_intents[best_match], confidence
+    return example_intents[best_match]
