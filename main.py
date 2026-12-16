@@ -1,13 +1,17 @@
-
 import os
+import re
 import pyttsx3
 import sentry_sdk
 import speech_recognition as sr
 
 from datetime import datetime
 from dotenv import load_dotenv
+
 from conversation_engine import generate_response
-from app_launcher import launch_app
+from intent_engine import recognize_intent
+from app_discovery import find_application, launch_discovered_app
+from browser_engine import open_google_search
+
 
 # ==========================================
 # 0. ENVIRONMENT AND SENTRY CONFIGURATION
@@ -21,6 +25,7 @@ sentry_sdk.init(
         os.getenv("SENTRY_TRACES_SAMPLE_RATE", "1.0")
     ),
 )
+
 
 # ==========================================
 # 1. INITIALIZE TEXT TO SPEECH
@@ -36,23 +41,26 @@ if len(voices) > 1:
 engine.setProperty("rate", 170)
 engine.setProperty("volume", 1.0)
 
+
 # ==========================================
 # 2. INITIALIZE SPEECH RECOGNITION
 # ==========================================
 
 recognizer = sr.Recognizer()
+
 MICROPHONE_INDEX = 1
+
 
 # ==========================================
 # 3. NOVA SPEAKING FUNCTION
 # ==========================================
 
 def speak(text):
-
     print(f"NOVA: {text}")
 
     engine.say(text)
     engine.runAndWait()
+
 
 # ==========================================
 # 4. LISTEN TO USER
@@ -110,60 +118,210 @@ def listen_to_user():
 
     except sr.RequestError as error:
         sentry_sdk.capture_exception(error)
-        speak("I cannot connect to the speech recognition service.")
+
+        speak(
+            "I cannot connect to the speech recognition service."
+        )
+
         return None
 
     except Exception as error:
         sentry_sdk.capture_exception(error)
+
         print(f"MICROPHONE ERROR: {error}")
+
         speak("I encountered a microphone problem.")
+
         return None
 
+
 # ==========================================
-# 5. HANDLE APPLICATION COMMANDS
+# 5. EXTRACT APPLICATION NAME FROM COMMAND
+# ==========================================
+
+def extract_application_query(user_input):
+    """Remove common voice-command phrases before searching."""
+
+    query = user_input.strip().strip(" ?.!,")
+
+    query = re.sub(
+        r"^(?:hey\s+nova[, ]*)?"
+        r"(?:(?:please|could you|can you|would you|will you)\s+)?"
+        r"(?:open|launch|start|run|bring up)\s+",
+        "",
+        query,
+        flags=re.IGNORECASE
+    )
+
+    query = re.sub(
+        r"\s+(?:for me|please)$",
+        "",
+        query,
+        flags=re.IGNORECASE
+    )
+
+    return query.strip()
+
+
+# ==========================================
+# 6. HANDLE GOOGLE SEARCH COMMANDS
+# ==========================================
+
+def handle_search_command(user_input):
+    """Recognize voice commands requesting a Google search."""
+
+    command = re.sub(
+        r"^hey\s+nova[\s,]*",
+        "",
+        user_input.strip(),
+        flags=re.IGNORECASE
+    )
+
+    # Supported Google search command formats
+    search_patterns = [
+        r"^(?:please\s+)?search\s+google\s+for\s+(.+)$",
+        r"^(?:please\s+)?google\s+search\s+for\s+(.+)$",
+        r"^(?:please\s+)?search\s+for\s+(.+)$",
+        r"^(?:please\s+)?look\s+up\s+(.+)$",
+    ]
+
+    query = None
+
+    for pattern in search_patterns:
+
+        match = re.match(
+            pattern,
+            command,
+            flags=re.IGNORECASE
+        )
+
+        if match:
+            query = match.group(1).strip()
+            break
+
+    # Return if this is not a search command
+    if not query:
+        return None
+
+    # Remove polite endings and punctuation
+    query = re.sub(
+        r"\s+(?:for me|please)$",
+        "",
+        query,
+        flags=re.IGNORECASE
+    ).strip(" ?.!,")
+
+    if not query:
+        return "What would you like me to search for?"
+
+    # Open Google search in the browser
+    try:
+
+        with sentry_sdk.start_span(
+            name="NOVA Google Search"
+        ) as span:
+
+            result = open_google_search(query)
+
+            span.set_attribute(
+                "search.success",
+                result["success"]
+            )
+
+            span.set_attribute(
+                "search.provider",
+                "Google"
+            )
+
+        return result["message"]
+
+    except Exception as error:
+
+        sentry_sdk.capture_exception(error)
+
+        print(f"GOOGLE SEARCH ERROR: {error}")
+
+        return "I encountered a problem while searching Google."
+
+
+# ==========================================
+# 7. HANDLE APPLICATION COMMANDS
 # ==========================================
 
 def handle_app_command(user_input):
+    """Recognize and handle application-opening commands."""
 
-    command = user_input.lower().strip()
+    # Remove the wake phrase before checking the command
+    command = re.sub(
+        r"^hey\s+nova[\s,]*",
+        "",
+        user_input.strip(),
+        flags=re.IGNORECASE
+    )
 
-    prefixes = ("open ", "launch ", "start ")
+    # Detect application-opening phrases directly
+    launch_command = re.match(
+        r"^(?:(?:please|could you|can you|would you|will you)\s+)?"
+        r"(?:open|launch|start|run|bring up)\b",
+        command,
+        flags=re.IGNORECASE
+    )
 
-    for prefix in prefixes:
+    # Use the AI intent model when direct detection fails
+    if not launch_command:
 
-        if command.startswith(prefix):
+        intent = recognize_intent(user_input)
 
-            app_name = command[len(prefix):].strip()
-            app_name = app_name.rstrip(" .!?")
+        if intent != "OPEN_APPLICATION":
+            return None
 
-            if not app_name:
-                return "Which application would you like me to open?"
+    # Extract the requested application name
+    app_query = extract_application_query(user_input)
 
-            with sentry_sdk.start_span(
-                name="NOVA Application Launch"
-            ) as span:
+    if not app_query:
+        return "Which application would you like me to open?"
 
-                result = launch_app(app_name)
+    # Search dynamically discovered applications
+    app = find_application(app_query)
 
-                span.set_attribute(
-                    "launch.success",
-                    bool(result.get("success"))
-                )
+    if not app:
+        return (
+            f"I couldn't find an installed application "
+            f"matching {app_query}. Please try its application name."
+        )
 
-                span.set_attribute(
-                    "launch.platform",
-                    result.get("platform", "windows")
-                )
+    # Handle multiple matching applications
+    if app.get("ambiguous"):
 
-            return result.get(
-                "message",
-                "I could not launch that application."
-            )
+        names = [
+            item["name"]
+            for item in app["matches"][:5]
+        ]
 
-    return None
+        return (
+            "I found several matching applications: "
+            + ", ".join(names)
+            + ". Please tell me which one you want."
+        )
+
+    # Launch the discovered application
+    with sentry_sdk.start_span(
+        name="NOVA Application Launch"
+    ) as span:
+
+        success = launch_discovered_app(app["path"])
+
+        span.set_attribute("launch.success", success)
+        span.set_attribute("launch.platform", "windows")
+
+    if success:
+        return f"Opening {app['name']}."
+
+    return f"I found {app['name']}, but couldn't open it."
+
 
 # ==========================================
-# 6. GREETING
+# 8. GREETING
 # ==========================================
 
 def greet_user():
@@ -172,8 +330,10 @@ def greet_user():
 
     if current_hour < 12:
         greeting = "Good morning"
+
     elif current_hour < 18:
         greeting = "Good afternoon"
+
     else:
         greeting = "Good evening"
 
@@ -181,20 +341,23 @@ def greet_user():
         f"{greeting}. I am NOVA, your personal voice assistant."
     )
 
+
 # ==========================================
-# 7. MAIN ASSISTANT LOOP
+# 9. MAIN ASSISTANT LOOP
 # ==========================================
 
 def main():
 
     try:
 
-        # Initial greeting
+        # Welcome the user
         greet_user()
+
         speak("How can I help you today?")
 
         while True:
 
+            # Listen for a voice command
             user_input = listen_to_user()
 
             if not user_input:
@@ -211,7 +374,14 @@ def main():
                 speak("Goodbye. Have a great day.")
                 break
 
-            # Handle application-launch commands
+            # Handle Google search commands first
+            search_response = handle_search_command(user_input)
+
+            if search_response is not None:
+                speak(search_response)
+                continue
+
+            # Handle application-opening commands
             app_response = handle_app_command(user_input)
 
             if app_response is not None:
@@ -223,29 +393,30 @@ def main():
 
             if response:
                 speak(response)
+
             else:
                 speak("I could not generate a response.")
 
     except KeyboardInterrupt:
-
-        # Handle interruption anywhere in NOVA's lifecycle
         print("\nNOVA: Shutting down...")
 
     except Exception as error:
-
         sentry_sdk.capture_exception(error)
+
         print(f"ERROR: {error}")
 
     finally:
 
-        # Stop the speech engine without starting another speech loop
+        # Stop the speech engine safely
         try:
             engine.stop()
+
         except Exception:
             pass
 
+
 # ==========================================
-# 8. START NOVA
+# 10. START NOVA
 # ==========================================
 
 if __name__ == "__main__":

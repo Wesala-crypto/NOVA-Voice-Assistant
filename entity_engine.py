@@ -1,44 +1,38 @@
+
 import re
 
-# Known applications and their alternative names
+# Applications currently supported by NOVA
 APP_CATALOG = {
     "Chrome": [
         "chrome",
-        "google chrome"
+        "google chrome",
+        "my browser",
+        "browser"
     ],
 
-    "WhatsApp": [
-        "whatsapp",
-        "whats app"
+    "Visual Studio Code": [
+        "visual studio code",
+        "vs code",
+        "vscode",
+        "code editor"
     ],
 
-    "Microsoft Edge": [
-        "edge",
-        "microsoft edge",
-        "ms edge"
+    "Notepad": [
+        "notepad"
     ],
 
-    "Firefox": [
-        "firefox",
-        "mozilla firefox"
-    ],
-
-    "YouTube": [
-        "youtube",
-        "you tube"
+    "Calculator": [
+        "calculator",
+        "calc"
     ]
 }
 
 
 def extract_app_name(command):
+    command = command.lower().strip()
 
-    command = command.lower()
-
-    # Check known application names
     for app_name, aliases in APP_CATALOG.items():
-
         for alias in sorted(aliases, key=len, reverse=True):
-
             pattern = r"\b" + re.escape(alias) + r"\b"
 
             if re.search(pattern, command):

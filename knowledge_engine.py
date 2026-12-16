@@ -35,14 +35,13 @@ def search_web(query, num_results=5, category=None):
         "query": query,
         "type": "auto",
         "numResults": num_results,
-        "category": category,
         "contents": {
             "text": {
                 "maxCharacters": 3000
             }
         }
     }
-    
+
     if category:
         payload["category"] = category
 
@@ -130,14 +129,15 @@ def search_web(query, num_results=5, category=None):
         }
 
 
+# Run this test only when this file is executed directly.
 if __name__ == "__main__":
 
-       response = search_web(
+    response = search_web(
         "latest technology news",
         category="news"
     )
 
-print(json.dumps(
+    print(json.dumps(
         response,
         indent=4,
         ensure_ascii=False
