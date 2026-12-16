@@ -48,7 +48,9 @@ MICROPHONE_INDEX = 1
 # ==========================================
 
 def speak(text):
+
     print(f"NOVA: {text}")
+
     engine.say(text)
     engine.runAndWait()
 
@@ -185,12 +187,13 @@ def greet_user():
 
 def main():
 
-    greet_user()
-    speak("How can I help you today?")
+    try:
 
-    while True:
+        # Initial greeting
+        greet_user()
+        speak("How can I help you today?")
 
-        try:
+        while True:
 
             user_input = listen_to_user()
 
@@ -223,14 +226,23 @@ def main():
             else:
                 speak("I could not generate a response.")
 
-        except KeyboardInterrupt:
-            speak("Shutting down NOVA.")
-            break
+    except KeyboardInterrupt:
 
-        except Exception as error:
-            sentry_sdk.capture_exception(error)
-            print(f"ERROR: {error}")
-            speak("Something went wrong. Please try again.")
+        # Handle interruption anywhere in NOVA's lifecycle
+        print("\nNOVA: Shutting down...")
+
+    except Exception as error:
+
+        sentry_sdk.capture_exception(error)
+        print(f"ERROR: {error}")
+
+    finally:
+
+        # Stop the speech engine without starting another speech loop
+        try:
+            engine.stop()
+        except Exception:
+            pass
 
 # ==========================================
 # 8. START NOVA
