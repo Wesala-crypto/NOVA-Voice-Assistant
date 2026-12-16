@@ -1,36 +1,144 @@
-from browser_engine import fetch_page
-from urllib.parse import quote_plus
+
+import os
+import json
+import urllib.request
+import urllib.error
+
+from pathlib import Path
+from datetime import datetime, timezone, timedelta
+from dotenv import load_dotenv
 
 
-SEARCH_ENGINES = {
-    "google": "https://www.google.com/search?q=",
-    "brave": "https://search.brave.com/search?q="
-}
+# Load environment variables from NOVA's project directory.
+PROJECT_DIR = Path(__file__).resolve().parent
+load_dotenv(PROJECT_DIR / ".env")
 
-DEFAULT_SEARCH_ENGINE = "google"
-BACKUP_SEARCH_ENGINE = "brave"
+EXA_API_KEY = os.getenv("EXA_API_KEY")
 
-def search_web(query):
+EXA_SEARCH_URL = "https://api.exa.ai/search"
+
+
+def search_web(query, num_results=5, category=None):
     query = query.strip()
 
     if not query:
         return None
 
-    search_url = (
-        SEARCH_ENGINES[DEFAULT_SEARCH_ENGINE]
-        + quote_plus(query)
-    )
+    if not EXA_API_KEY:
+        return {
+            "success": False,
+            "error": "Exa API key is missing.",
+            "results": []
+        }
 
-    results = fetch_page(search_url)
+    payload = {
+        "query": query,
+        "type": "auto",
+        "numResults": num_results,
+        "category": category,
+        "contents": {
+            "text": {
+                "maxCharacters": 3000
+            }
+        }
+    }
+    
+    if category:
+        payload["category"] = category
 
-    if not results:
-        print("Google Search failed. Trying Brave Search...")
+    if category == "news":
 
-        search_url = (
-            SEARCH_ENGINES[BACKUP_SEARCH_ENGINE]
-            + quote_plus(query)
+        today = datetime.now(timezone.utc).date()
+        seven_days_ago = today - timedelta(days=7)
+
+        payload["startPublishedDate"] = (
+            seven_days_ago.isoformat()
         )
 
-        results = fetch_page(search_url)
+        payload["endPublishedDate"] = (
+            today.isoformat()
+        )
 
-    return results
+    request = urllib.request.Request(
+        EXA_SEARCH_URL,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "x-api-key": EXA_API_KEY,
+            "Content-Type": "application/json"
+        },
+        method="POST"
+    )
+
+    try:
+
+        with urllib.request.urlopen(
+            request,
+            timeout=30
+        ) as response:
+
+            data = json.loads(
+                response.read().decode("utf-8")
+            )
+
+        retrieved_at = datetime.now(
+            timezone.utc
+        ).isoformat()
+
+        results = []
+
+        for item in data.get("results", []):
+
+            results.append({
+                "title": item.get("title"),
+                "url": item.get("url"),
+                "author": item.get("author"),
+                "published_date": item.get("publishedDate"),
+                "text": item.get("text", ""),
+                "retrieved_at": retrieved_at
+            })
+
+        return {
+            "success": True,
+            "provider": "Exa",
+            "query": query,
+            "retrieved_at": retrieved_at,
+            "results": results
+        }
+
+    except urllib.error.HTTPError as error:
+
+        return {
+            "success": False,
+            "error": f"Exa API returned HTTP {error.code}.",
+            "results": []
+        }
+
+    except urllib.error.URLError:
+
+        return {
+            "success": False,
+            "error": "NOVA could not connect to Exa.",
+            "results": []
+        }
+
+    except (json.JSONDecodeError, ValueError):
+
+        return {
+            "success": False,
+            "error": "NOVA received an invalid response from Exa.",
+            "results": []
+        }
+
+
+if __name__ == "__main__":
+
+       response = search_web(
+        "latest technology news",
+        category="news"
+    )
+
+print(json.dumps(
+        response,
+        indent=4,
+        ensure_ascii=False
+    ))
